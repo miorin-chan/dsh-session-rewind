@@ -1,6 +1,6 @@
 {
   "name": "@miorin/dsh-session-rewind",
-  "version": "0.1.0",
+  "version": "0.1.2",
   "license": "MIT",
   "description": "Rewind to an earlier message, restore its text and attachments to the composer, and archive the original conversation.",
   "type": "module",
@@ -35,7 +35,7 @@
     "lib"
   ],
   "engines": {
-    "dsh": ">=0.2.3-alpha.4"
+    "dsh": ">=0.2.3-alpha.4 <0.2.4-0"
   },
   "dsh": {
     "bundle": {
