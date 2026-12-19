@@ -14,9 +14,14 @@
 
 在「复制」旁点击「回退」。回退完成后，消息正文回到输入框，顶部轻提示提供「取消归档」入口。
 
-| | 浅色 | 深色 |
-| --- | --- | --- |
-| 回退结果 | ![回退后的对话界面，输入框恢复原草稿且顶部显示取消归档提示（浅色）](docs/assets/screenshots/main-light.png) | ![回退后的对话界面，输入框恢复原草稿且顶部显示取消归档提示（深色）](docs/assets/screenshots/main-dark.png) |
-| 消息操作入口 | ![用户消息下方与复制并列的回退按钮（浅色）](docs/assets/screenshots/entry-light.png) | ![用户消息下方与复制并列的回退按钮（深色）](docs/assets/screenshots/entry-dark.png) |
+**回退结果**
+
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png"> <img
+width="800" alt="回退后的对话界面，输入框恢复原草稿且顶部显示取消归档提示" src="docs/assets/screenshots/main-light.png"> </picture>
+
+**消息操作入口**
+
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/entry-dark.png">
+<img width="614" alt="用户消息下方与复制并列的回退按钮" src="docs/assets/screenshots/entry-light.png"> </picture>
 
 [项目文档](docs/README.md)

@@ -18,9 +18,15 @@ Use **Rewind** next to **Copy**.
 After rewinding, the message text returns to the composer and the notice offers to unarchive the original conversation.
 The screenshots show the Chinese interface.
 
-| | Light | Dark |
-| --- | --- | --- |
-| After rewind | ![Rewound conversation with restored draft in the composer and unarchive notice in the light theme](docs/assets/screenshots/main-light.png) | ![Rewound conversation with restored draft in the composer and unarchive notice in the dark theme](docs/assets/screenshots/main-dark.png) |
-| Message action | ![Rewind beside Copy under a user message in the light theme](docs/assets/screenshots/entry-light.png) | ![Rewind beside Copy under a user message in the dark theme](docs/assets/screenshots/entry-dark.png) |
+**After rewind**
+
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/main-dark.png">
+<img width="800" alt="Rewound conversation with restored draft in the composer and unarchive notice"
+src="docs/assets/screenshots/main-light.png"> </picture>
+
+**Message action**
+
+<picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/entry-dark.png">
+<img width="614" alt="Rewind beside Copy under a user message" src="docs/assets/screenshots/entry-light.png"> </picture>
 
 [Project documentation](docs/README.md)
