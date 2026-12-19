@@ -27,6 +27,6 @@ src="docs/assets/screenshots/main-light.png"> </picture>
 **Message action**
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/entry-dark.png">
-<img width="614" alt="Rewind beside Copy under a user message" src="docs/assets/screenshots/entry-light.png"> </picture>
+<img width="665" alt="Rewind beside Copy under a user message" src="docs/assets/screenshots/entry-light.png"> </picture>
 
 [Project documentation](docs/README.md)
