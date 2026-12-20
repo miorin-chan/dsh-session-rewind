@@ -22,6 +22,6 @@ width="800" alt="回退后的对话界面，输入框恢复原草稿且顶部显
 **消息操作入口**
 
 <picture> <source media="(prefers-color-scheme: dark)" srcset="docs/assets/screenshots/entry-dark.png">
-<img width="665" alt="用户消息下方与复制并列的回退按钮" src="docs/assets/screenshots/entry-light.png"> </picture>
+<img width="614" alt="用户消息下方与复制并列的回退按钮" src="docs/assets/screenshots/entry-light.png"> </picture>
 
 [项目文档](docs/README.md)
