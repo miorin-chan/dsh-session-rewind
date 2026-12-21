@@ -5,6 +5,7 @@
     {
       "id": "enabled",
       "control": "switch",
+      "group": "@miorin/dsh-atlas-profile#continue",
       "title": {
         "de": "Schweigen ist Gold",
         "en": "Left Unsaid",
