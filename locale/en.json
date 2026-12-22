@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Left Unsaid",
-    "description": "Rewind to an earlier message, restore its text and attachments to the composer, and archive the original conversation.",
+    "description": "Go back to a message you sent earlier: its text and attachments return to the message field, and the original conversation is archived.",
     "detail": "docs/DETAIL.md"
   }
 }

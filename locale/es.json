@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "En boca cerrada",
-    "description": "Rebobina la conversación hasta un mensaje anterior, recupera su texto y sus archivos adjuntos en el cuadro de escritura y archiva la conversación original."
+    "description": "Vuelva a un mensaje anterior: su texto y sus adjuntos regresan al campo de mensaje y la conversación original se archiva."
   }
 }

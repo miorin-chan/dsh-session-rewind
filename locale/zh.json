@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "君子未言",
-    "description": "回退到先前发送的消息，将正文和附件放回输入框，并归档原会话。",
+    "description": "回到之前发送的某条消息：正文和附件放回输入框，原会话自动归档。",
     "detail": "docs/DETAIL.zh.md"
   }
 }
