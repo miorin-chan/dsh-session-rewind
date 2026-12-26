@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-attachment'
 import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
+import { registerFetchRoutes } from '@miorin/dsh-http-bridge/host'
 import { createRewindHostHandlers, FILE_PATH, PREPARE_PATH } from '../lib/rewind-host.js'
 
 export const inject = ['connection', 'attachments', 'sessionQuery']
@@ -18,22 +19,26 @@ export function apply(ctx: Context): void {
   })
 
   ctx.effect(() => {
-    const offPrepare = ctx.connection.fetch.register({
-      path: PREPARE_PATH,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: handlePrepare,
-    })
-    const offFile = ctx.connection.fetch.register({
-      path: FILE_PATH,
-      methods: ['GET'],
-      requestBody: 'buffered',
-      fetch: handleFile,
+    const offRoutes = registerFetchRoutes(ctx.connection, [
+      {
+        path: PREPARE_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        handle: request => handlePrepare(request),
+      },
+      {
+        path: FILE_PATH,
+        methods: ['GET'],
+        requestBody: 'buffered',
+        handle: request => handleFile(request),
+      },
+    ], {
+      signal: lifetime.signal,
+      description: 'dsh-session-rewind: host rewind routes',
     })
     return () => {
       lifetime.abort()
-      offFile()
-      offPrepare()
+      return offRoutes()
     }
   }, 'dsh-session-rewind: host rewind routes')
 }

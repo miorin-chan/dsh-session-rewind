@@ -7,6 +7,12 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import {
+  fetchBridge,
+  resolveTransportFetch,
+  type DshTransportGlobal,
+  type TransportFetch,
+} from '@miorin/dsh-http-bridge/client'
+import {
   activeSessionRefusal,
   clientRewindBoundary,
   extractMessagePayload,
@@ -111,12 +117,8 @@ function baseUrl(): string {
   return 'http://localhost/'
 }
 
-function buildRouteUrl(path: string, params: Record<string, string>): string {
-  const url = new URL(path.slice(1), baseUrl())
-  for (const [key, value] of Object.entries(params)) {
-    url.searchParams.set(key, value)
-  }
-  return url.toString()
+function buildRouteUrl(path: string): URL {
+  return new URL(path.slice(1), baseUrl())
 }
 
 function isInvalidPresetCreateError(error: unknown): boolean {
@@ -138,7 +140,17 @@ export function createRewindController(
   lifetime: AbortSignal,
   deps: RewindControllerDeps = {},
 ) {
-  const fetchImpl = deps.fetch ?? globalThis.fetch.bind(globalThis)
+  const capturedFetch = resolveTransportFetch(deps.fetch)
+  // Prefer a later-attached __DSH_TRANSPORT__.fetch while preserving apply-time fetch capture.
+  const transportFetch: TransportFetch = (input, init) => {
+    if (
+      deps.fetch === undefined
+      && typeof (globalThis as DshTransportGlobal).__DSH_TRANSPORT__?.fetch === 'function'
+    ) {
+      return resolveTransportFetch()(input, init)
+    }
+    return capturedFetch(input, init)
+  }
   const pendingFilesTtlMs = deps.pendingFilesTtlMs ?? DEFAULT_PENDING_FILES_TTL_MS
   const listeners = new Set<() => void>()
   const pendingFiles = new Map<SessionId, readonly File[]>()
@@ -227,9 +239,10 @@ export function createRewindController(
     seq: number,
   ): Promise<{ boundary: RewindBoundary; activity: readonly SessionActivity[] } | undefined> {
     try {
-      const url = buildRouteUrl(PREPARE_PATH, { sessionId, seq: String(seq) })
-      const response = await fetchImpl(url, {
+      const response = await fetchBridge(buildRouteUrl(PREPARE_PATH), {
+        query: { sessionId, seq: String(seq) },
         signal: AbortSignal.any([lifetime, AbortSignal.timeout(PREPARE_TIMEOUT_MS)]),
+        fetch: transportFetch,
       })
       if (!response.ok) return undefined
       const data: unknown = await response.json()
@@ -267,14 +280,15 @@ export function createRewindController(
       }
 
       try {
-        const url = buildRouteUrl(FILE_PATH, {
-          sessionId: binding.sessionId,
-          seq: String(node.data.seq),
-          index: String(attachment.index),
-          attachmentId: attachment.ref.attachmentId,
-        })
-        const response = await fetchImpl(url, {
+        const response = await fetchBridge(buildRouteUrl(FILE_PATH), {
+          query: {
+            sessionId: binding.sessionId,
+            seq: String(node.data.seq),
+            index: String(attachment.index),
+            attachmentId: attachment.ref.attachmentId,
+          },
           signal: AbortSignal.any([lifetime, AbortSignal.timeout(FILE_TIMEOUT_MS)]),
+          fetch: transportFetch,
         })
         if (response.ok) {
           const bytes = await response.arrayBuffer()

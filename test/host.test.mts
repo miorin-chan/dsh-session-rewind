@@ -279,7 +279,7 @@ test('host apply registers both GET routes, queries activity waterfall, and disp
   })
   assert.equal(observedSignal.aborted, false)
 
-  for (const dispose of disposers.reverse()) dispose()
+  for (const dispose of disposers.reverse()) await dispose()
   assert.equal(routes.size, 0)
   assert.equal(observedSignal.aborted, true)
 })
