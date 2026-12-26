@@ -74,6 +74,9 @@ importers:
       '@deepseek-ai/dsh-workspace':
         specifier: 0.4.0-alpha.1
         version: 0.4.0-alpha.1(3436c654aa29ebfaccd2e89f934a315b)
+      '@miorin/dsh-plugin-test-kit':
+        specifier: 0.1.1
+        version: 0.1.1(react@19.3.1)
       '@types/node':
         specifier: 22.20.5
         version: 22.20.5
@@ -858,6 +861,21 @@ packages:
   '@js-temporal/polyfill@0.5.1':
     resolution: {integrity: sha512-hloP58zRVCRSpgDxmqCWJNlizAlUgJFqG2ypq79DCvyv9tHjRYMDOcPFjzfl/A1/YxDvRCZz8wvZvmapQnKwFQ==}
     engines: {node: '>=12'}
+
+  '@miorin/dsh-plugin-test-kit@0.1.1':
+    resolution: {integrity: sha512-Z8hPOPGpqEduHSn3h7n851kIoI0dJ/kKlLwrVip0tXayaO5edR/rmcKE1qwt48yhg9zJpQcrj6oYFEgCHxn2JQ==}
+    engines: {node: ^22.18.0 || >=24.11.0}
+    peerDependencies:
+      jsdom: ^25.0.0 || ^26.0.0
+      react: ^18.3.0 || ^19.0.0
+      react-dom: ^18.3.0 || ^19.0.0
+    peerDependenciesMeta:
+      jsdom:
+        optional: true
+      react:
+        optional: true
+      react-dom:
+        optional: true
 
   '@standard-schema/spec@1.1.0':
     resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
@@ -1787,6 +1805,10 @@ snapshots:
   '@js-temporal/polyfill@0.5.1':
     dependencies:
       jsbi: 4.3.2
+
+  '@miorin/dsh-plugin-test-kit@0.1.1(react@19.3.1)':
+    optionalDependencies:
+      react: 19.3.1
 
   '@standard-schema/spec@1.1.0': {}
 

@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import test from 'node:test'
 import {
+  assertEightLocaleParity,
+  createTestContext,
+  loadClientBundle,
+} from '@miorin/dsh-plugin-test-kit'
+import {
   activeSessionRefusal,
   clientRewindBoundary,
   extractMessagePayload,
@@ -25,7 +30,6 @@ const LOCALE_TITLES = {
   zh: '君子未言',
 }
 
-let registration
 const reactStub = {
   useEffect: () => {},
   useLayoutEffect: () => {},
@@ -47,35 +51,16 @@ const primitivesStub = {
   Tooltip: 'Tooltip',
 }
 
-;(globalThis as { window?: unknown }).window = {
-  __ModuleLoader__: {
-    load: (entry) => { registration = entry },
+const loaded = loadClientBundle(new URL('../client.js', import.meta.url), {
+  expectedId: '@miorin/dsh-session-rewind',
+  react: reactStub,
+  jsxRuntime: jsxStub,
+  primitives: primitivesStub,
+  modules: {
+    'react-dom': domStub,
   },
-}
-try {
-  await import('../client.js')
-} finally {
-  delete (globalThis as { window?: unknown }).window
-}
-
-const plugin = registration.factory((name) => {
-  switch (name) {
-    case 'react':
-      return reactStub
-    case 'react/jsx-runtime':
-      return jsxStub
-    case 'react-dom':
-      return domStub
-    case '@deepseek-ai/dsh-client-ui-primitives':
-      return primitivesStub
-    default:
-      throw new Error(`Unexpected external import ${name}`)
-  }
 })
-
-function placeholders(template) {
-  return [...template.matchAll(/\{(\w+)\}/gu)].map(match => match[1]).sort()
-}
+const { plugin } = loaded
 
 function makeHarness({
   fetchImpl = async () => new Response('{}', { status: 404 }),
@@ -97,9 +82,6 @@ function makeHarness({
   unarchiveImpl = async () => {},
 } = {}) {
   const calls = []
-  const disposers = []
-  const slots = new Map()
-  const registeredLocales = new Map()
   const removedQueueItems = []
   const draftInitCalls = []
   const focused = []
@@ -147,104 +129,86 @@ function makeHarness({
     },
   })
 
-  const ctx = {
-    effect(fn) {
-      const dispose = fn()
-      if (typeof dispose === 'function') disposers.push(dispose)
-      return dispose
-    },
-    locale: {
-      register(ns, dict) {
-        registeredLocales.set(ns, dict)
-        return () => { registeredLocales.delete(ns) }
-      },
-    },
-    slots: {
-      inject(_name, register) {
-        return register()
-      },
-      register(options, component) {
-        slots.set(options.name, { options, component })
-        return () => { slots.delete(options.name) }
-      },
-    },
-    sessions: {
-      list: { getSnapshot: () => ({ byId: sessionsById }) },
-      binding(id) {
-        if (id === 's-1') return sourceBinding
-        return undefined
-      },
-      async fork(req) {
-        calls.push(['fork', req])
-        return forkImpl(req)
-      },
-      async create(req) {
-        calls.push(['create', req])
-        return createImpl(req)
-      },
-      async using(id, opts, fn) {
-        calls.push(['using.enter', id, opts.source, retainedUsingDepth])
-        retainedUsingDepth += 1
-        try {
-          return await fn({
-            ready: Promise.resolve(),
-            binding: childBinding(id),
-          })
-        } finally {
-          retainedUsingDepth -= 1
-          calls.push(['using.exit', id])
-        }
-      },
-    },
-    conversation: {
-      input: {
-        requestDraftInitialization(_binding, opts) {
-          draftInitCalls.push(opts)
-          calls.push(['draftInit', opts])
-          return 'applied'
+  const ctx = createTestContext({
+    services: {
+      sessions: {
+        list: { getSnapshot: () => ({ byId: sessionsById }) },
+        binding(id) {
+          if (id === 's-1') return sourceBinding
+          return undefined
         },
-        for(targetCtx) {
-          return {
-            tag: targetCtx.tag,
-            focus() { focused.push(targetCtx.tag) },
+        async fork(req) {
+          calls.push(['fork', req])
+          return forkImpl(req)
+        },
+        async create(req) {
+          calls.push(['create', req])
+          return createImpl(req)
+        },
+        async using(id, opts, fn) {
+          calls.push(['using.enter', id, opts.source, retainedUsingDepth])
+          retainedUsingDepth += 1
+          try {
+            return await fn({
+              ready: Promise.resolve(),
+              binding: childBinding(id),
+            })
+          } finally {
+            retainedUsingDepth -= 1
+            calls.push(['using.exit', id])
           }
         },
       },
-    },
-    uiConversation: {
-      binding(binding) {
-        assert.equal(binding, sourceBinding)
-        return {
-          target(name) {
-            assert.equal(name, 'chat')
-            return { getSnapshot: () => ({ timeline: { turns } }) }
+      conversation: {
+        input: {
+          requestDraftInitialization(_binding, opts) {
+            draftInitCalls.push(opts)
+            calls.push(['draftInit', opts])
+            return 'applied'
           },
-        }
+          for(targetCtx) {
+            return {
+              tag: targetCtx.tag,
+              focus() { focused.push(targetCtx.tag) },
+            }
+          },
+        },
+      },
+      uiConversation: {
+        binding(binding) {
+          assert.equal(binding, sourceBinding)
+          return {
+            target(name) {
+              assert.equal(name, 'chat')
+              return { getSnapshot: () => ({ timeline: { turns } }) }
+            },
+          }
+        },
+      },
+      workspaces: {
+        list: { getSnapshot: () => workspacesState },
+        async insertSessionBefore(workspaceId, childId, anchorId) {
+          calls.push(['insertSessionBefore', workspaceId, childId, anchorId])
+        },
+      },
+      uiWorkspace: {
+        async pinSession(id) {
+          calls.push(['pinSession', id])
+        },
+        openSession(id) {
+          calls.push(['openSession', id, retainedUsingDepth > 0])
+        },
+        async archiveSession(id, opts) {
+          calls.push(['archiveSession', id, opts])
+          return archiveImpl(id, opts)
+        },
+        async unarchiveSession(id) {
+          calls.push(['unarchiveSession', id])
+          return unarchiveImpl(id)
+        },
       },
     },
-    workspaces: {
-      list: { getSnapshot: () => workspacesState },
-      async insertSessionBefore(workspaceId, childId, anchorId) {
-        calls.push(['insertSessionBefore', workspaceId, childId, anchorId])
-      },
-    },
-    uiWorkspace: {
-      async pinSession(id) {
-        calls.push(['pinSession', id])
-      },
-      openSession(id) {
-        calls.push(['openSession', id, retainedUsingDepth > 0])
-      },
-      async archiveSession(id, opts) {
-        calls.push(['archiveSession', id, opts])
-        return archiveImpl(id, opts)
-      },
-      async unarchiveSession(id) {
-        calls.push(['unarchiveSession', id])
-        return unarchiveImpl(id)
-      },
-    },
-  }
+  })
 
   const prevFetch = globalThis.fetch
   globalThis.fetch = fetchImpl
@@ -254,19 +218,19 @@ function makeHarness({
     globalThis.fetch = prevFetch
   }
 
-  const { controller } = slots.get('conversation.chat.user.before').options.inject()
-  const overlayComponent = slots.get('shell.overlay').component
+  const { controller } = ctx.slots.require('conversation.chat.user.before').options.inject()
+  const overlayComponent = ctx.slots.require('shell.overlay').component
   return {
+    ctx,
     calls,
-    slots,
-    registeredLocales,
+    slots: ctx.slots,
     removedQueueItems,
     draftInitCalls,
     focused,
     controller,
     renderOverlay: (t = key => labels.en[key]) => overlayComponent({ controller, t }),
     dispose() {
-      for (const dispose of disposers.reverse()) dispose()
+      ctx.disposeSync()
     },
   }
 }
@@ -281,7 +245,7 @@ function userNode({ turn, seq, content }) {
 }
 
 test('client plugin registers expected slots, selects only user rows, preserves 8-locale parity/branding, and uses rewind glyph', () => {
-  assert.equal(registration.id, '@miorin/dsh-session-rewind')
+  assert.equal(loaded.id, '@miorin/dsh-session-rewind')
   assert.deepEqual(plugin.inject, [
     'slots',
     'locale',
@@ -293,20 +257,22 @@ test('client plugin registers expected slots, selects only user rows, preserves 
   ])
 
   const h = makeHarness()
-  assert.deepEqual(h.registeredLocales.get(namespace), labels)
-  assert.deepEqual([...h.slots.keys()].sort(), [
+  assert.deepEqual(h.ctx.locale.getNamespace(namespace), labels)
+  const expectedSlots = [
     'conversation.chat.user.before',
     'conversation.input.right',
     'shell.overlay',
-  ])
+  ]
+  assert.equal(h.slots.size, expectedSlots.length)
+  assert.deepEqual(expectedSlots.filter(name => h.slots.has(name)), expectedSlots)
 
-  const rowEntry = h.slots.get('conversation.chat.user.before')
+  const rowEntry = h.slots.require('conversation.chat.user.before')
   assert.equal(rowEntry.options.priority, 100)
   assert.equal(rowEntry.options.select({ kind: 'user' }), true)
   assert.equal(rowEntry.options.select({ kind: 'steering' }), null)
   assert.equal(rowEntry.options.select({ kind: 'context' }), null)
 
-  const inputEntry = h.slots.get('conversation.input.right')
+  const inputEntry = h.slots.require('conversation.input.right')
   assert.equal(inputEntry.options.id, namespace)
   const withBinding = inputEntry.options.inject('s-1')
   assert.equal(withBinding.sessionInput.tag, 'source-ctx')
@@ -314,16 +280,7 @@ test('client plugin registers expected slots, selects only user rows, preserves 
   assert.equal(withoutBinding.sessionInput, undefined)
 
   // Check 8-locale runtime label keys + placeholders.
-  const enKeys = Object.keys(labels.en).sort()
-  assert.deepEqual(Object.keys(labels).sort(), Object.keys(LOCALE_TITLES))
-  for (const [localeCode, dict] of Object.entries(labels)) {
-    assert.deepEqual(Object.keys(dict).sort(), enKeys, `${localeCode} keys match en`)
-    for (const key of enKeys) {
-      assert.equal(typeof dict[key], 'string')
-      assert.ok(dict[key].length > 0, `${localeCode}.${key} non-empty`)
-      assert.deepEqual(placeholders(dict[key]), placeholders(labels.en[key]), `${localeCode}.${key} placeholders`)
-    }
-  }
+  assertEightLocaleParity(labels)
 
   // Check 8 locale/*.json manifest files keep localized branding intact.
   const localeDir = new URL('../locale/', import.meta.url)
@@ -341,8 +298,7 @@ test('client plugin registers expected slots, selects only user rows, preserves 
   assert.doesNotMatch(builtClient, /M9 5 4 10l5 5/)
 
   h.dispose()
-  assert.equal(h.slots.size, 0)
-  assert.equal(h.registeredLocales.size, 0)
+  h.ctx.assertClean()
 })
 
 test('content helpers extract multimedia payloads, compute boundaries, and validate host payloads', () => {
