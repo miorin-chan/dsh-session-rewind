@@ -1,3 +1,4 @@
+import type {} from '@deepseek-ai/dsh-agent/types'
 import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionObservationOptions } from '@deepseek-ai/dsh-session-query'
