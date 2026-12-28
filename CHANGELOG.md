@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.6 — 2026-12-28
+
+- Use the DSH transport for rewind requests and attachment recovery even when it becomes available after startup.
+- Minify the client bundle and generate a source map for debugging.
+
 ## 0.1.5 — 2026-12-26
 
 - Support the DSH 0.4.0 release line.
