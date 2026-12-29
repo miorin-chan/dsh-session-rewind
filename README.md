@@ -2,11 +2,16 @@
 
 [简体中文](README.zh.md)
 
-Click the rewind icon beside **Copy** on any ordinary user message to branch the conversation immediately
-before that turn, restore the message text and multimedia attachments into the new session’s composer,
-and archive the original conversation with a one-click **Unarchive** toast.
-Rewind runs immediately when idle or when only a turn is running; if subagents, background jobs,
-or scheduled reminders are active, a confirmation dialog lists them before branching.
+Click **Rewind** beside **Copy** on an ordinary user message to return to the start of that turn.
+The text and attachments become an editable draft in a new conversation.
+You decide when to send it. The original is archived after the switch.
+Click **Unarchive original** to return to it.
+
+If ACP manages the conversation or the new blank conversation may use ACP, a dialog explains where your message will go.
+For the first turn, check the selected agent before sending.
+Selecting ACP starts a separate remote session. DSH handles later branches.
+The original ACP session stays with the original conversation.
+The same dialog lists any subagents, background jobs or scheduled reminders that archiving will stop.
 See the [product design](DESIGN.md) for expected behavior and edge cases.
 
 To install from source, run `pnpm install` in the checkout, then select the checkout in **Plugins** > **Add plugin**.

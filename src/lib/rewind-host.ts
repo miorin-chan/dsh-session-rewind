@@ -3,6 +3,7 @@ import type { AttachmentStore, FileAttachmentRef } from '@deepseek-ai/dsh-attach
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session'
 import type { SessionObservation, SessionObservationOptions } from '@deepseek-ai/dsh-session-query'
 import type { SessionActivity } from '@deepseek-ai/dsh-workspace'
+import { isAcpWakeOrSteer } from './acp.js'
 
 export const PREPARE_PATH = '/api/dsh-session-rewind/prepare'
 export const FILE_PATH = '/api/dsh-session-rewind/file'
@@ -24,6 +25,7 @@ export interface RewindHostDeps {
   }
   readonly attachments: Pick<AttachmentStore, 'readFileStream'>
   readonly queryActivity: (sessionId: SessionId) => Promise<readonly SessionActivity[]>
+  readonly acpOwnership?: (sessionId: SessionId) => boolean | undefined
   readonly signal: AbortSignal
 }
 
@@ -65,6 +67,7 @@ export function resolveRewindBoundary(
     target === undefined
     || target.type !== 'user/message'
     || target.data.source.kind !== 'user'
+    || isAcpWakeOrSteer(target.data.source)
     || (target.surfaceOp !== undefined && target.surfaceOp !== 'append')
   ) {
     return undefined
@@ -128,6 +131,7 @@ export function locateUserFileAttachment(
     target === undefined
     || target.type !== 'user/message'
     || target.data.source.kind !== 'user'
+    || isAcpWakeOrSteer(target.data.source)
     || (target.surfaceOp !== undefined && target.surfaceOp !== 'append')
   ) {
     return undefined
@@ -164,7 +168,8 @@ export function createRewindHostHandlers(deps: RewindHostDeps) {
         return Response.json({ error: 'message-not-found' }, { status: 404, headers: NO_STORE_HEADERS })
       }
       const activity = await deps.queryActivity(sessionId)
-      return Response.json({ boundary, activity }, { headers: NO_STORE_HEADERS })
+      const acpOwned = deps.acpOwnership?.(sessionId)
+      return Response.json({ boundary, activity, acpOwned }, { headers: NO_STORE_HEADERS })
     } catch (error: unknown) {
       if (signal.aborted) return new Response(null, { status: 503, headers: NO_STORE_HEADERS })
       if (errorCodeOf(error) === 'SESSION_QUERY_SESSION_NOT_FOUND') {

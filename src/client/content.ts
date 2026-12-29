@@ -20,6 +20,7 @@ export interface ExtractedMessagePayload {
 export interface RewindPrepareResponse {
   readonly boundary: RewindBoundary
   readonly activity: readonly SessionActivity[]
+  readonly acpOwned?: boolean
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -169,7 +170,9 @@ export function parsePrepareResponse(value: unknown): RewindPrepareResponse | un
   if (boundary === undefined) return undefined
   const activity = parseActivityList(value.activity)
   if (activity === undefined) return undefined
-  return { boundary, activity }
+  if (value.acpOwned === undefined) return { boundary, activity }
+  if (typeof value.acpOwned !== 'boolean') return undefined
+  return { boundary, activity, acpOwned: value.acpOwned }
 }
 
 /** Collect all pending inbox occurrence IDs inherited on a session. */

@@ -182,7 +182,7 @@ export function MessageRewind(
     && !archived
     && canArchive
 
-  const busy = snapshot !== null && (snapshot.busySessionId !== null || snapshot.confirm?.pending === true)
+  const busy = snapshot !== null && (snapshot.busySessionId !== null || snapshot.confirm !== null)
 
   return (
     <>
@@ -360,12 +360,24 @@ function toastCopy(toast: ToastState, t: TranslateFn): string {
       return t('rewoundNoAttachments')
     case 'rewindFailed':
       return t('rewindFailed')
+    case 'presetUnavailable':
+      return t('presetUnavailable')
+    case 'childNotReady':
+      return t('childNotReady')
     case 'archiveFailed':
       return t('archiveFailed')
     case 'unarchiveFailed':
       return t('unarchiveFailed')
   }
 }
+
+const confirmationLabels = {
+  archive: {
+    title: 'confirmArchiveTitle', description: 'confirmArchiveDesc', action: 'confirmArchiveAction', pending: 'confirmArchivePending',
+  },
+  stop: { title: 'confirmTitle', description: 'confirmDesc', action: 'confirmAction', pending: 'confirmPending' },
+  route: { title: 'confirmRouteTitle', description: 'confirmRouteDesc', action: 'rewind', pending: 'rewindPending' },
+} as const
 
 export function RewindOverlay(
   props: PropsRuntime<typeof overlaySlot> & Locale & Controlled,
@@ -378,6 +390,11 @@ export function RewindOverlay(
   if (controller === undefined || snapshot === null) return null
 
   const { toast, confirm } = snapshot
+  const stopsWork = confirm !== null && confirm.activity.length > 0
+  const copy = confirmationLabels[confirm?.mode === 'archive-only' ? 'archive' : stopsWork ? 'stop' : 'route']
+  const route = confirm?.mode === 'rewind' && confirm.plan.reviewRoute
+    ? t(confirm.plan.kind === 'create' ? 'confirmCreateRoute' : 'confirmForkRoute')
+    : undefined
   return (
     <>
       {toast !== null && (
@@ -410,40 +427,47 @@ export function RewindOverlay(
           tone="warning"
           onClose={() => { controller.cancelConfirm() }}
           closeLabel={t('close')}
-          title={t('confirmTitle')}
-          description={t('confirmDesc', { title: confirm.displayTitle })}
+          title={t(copy.title)}
+          description={t(copy.description, { title: confirm.displayTitle })}
           footer={(
             <>
-              <Button variant="outline" disabled={confirm.pending} onClick={() => { controller.cancelConfirm() }}>
+              <Button data-modal-autofocus="" variant="outline" disabled={confirm.pending} onClick={() => { controller.cancelConfirm() }}>
                 {t('cancel')}
               </Button>
               <Button
-                variant="outline"
+                variant={stopsWork ? 'outline' : 'primary'}
                 disabled={confirm.pending}
-                style={confirm.pending ? undefined : { color: 'var(--dsw-alias-state-error-primary)' }}
+                style={stopsWork && !confirm.pending ? { color: 'var(--dsw-alias-state-error-primary)' } : undefined}
                 onClick={() => { void controller.confirmAndProceed() }}
               >
-                {confirm.mode === 'archive-only' ? t('confirmArchiveAction') : t('confirmAction')}
+                {t(copy.action)}
               </Button>
             </>
           )}
         >
-          <ul
-            aria-label={t('confirmActivity')}
-            style={{
-              margin: '0 0 8px',
-              paddingLeft: '18px',
-              fontSize: '13px',
-              lineHeight: '20px',
-              color: 'var(--dsw-alias-label-primary)',
-            }}
-          >
-            {confirm.activity.map((entry, index) => (
-              <li key={`${entry.kind}-${String(index)}`} style={{ overflowWrap: 'anywhere' }}>
-                {formatActivityLine(entry, t)}
-              </li>
-            ))}
-          </ul>
+          {route !== undefined && (
+            <p style={{ margin: '0 0 8px', fontSize: '13px', lineHeight: '20px', color: 'var(--dsw-alias-label-primary)' }}>
+              {route}
+            </p>
+          )}
+          {stopsWork && (
+            <ul
+              aria-label={t('confirmActivity')}
+              style={{
+                margin: '0 0 8px',
+                paddingLeft: '18px',
+                fontSize: '13px',
+                lineHeight: '20px',
+                color: 'var(--dsw-alias-label-primary)',
+              }}
+            >
+              {confirm.activity.map((entry, index) => (
+                <li key={`${entry.kind}-${String(index)}`} style={{ overflowWrap: 'anywhere' }}>
+                  {formatActivityLine(entry, t)}
+                </li>
+              ))}
+            </ul>
+          )}
           {confirm.pending && (
             <div
               role="status"
@@ -453,7 +477,7 @@ export function RewindOverlay(
                 color: 'var(--dsw-alias-label-secondary)',
               }}
             >
-              {t('confirmPending')}
+              {t(copy.pending)}
             </div>
           )}
           {confirm.error !== undefined && (

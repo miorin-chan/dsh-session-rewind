@@ -12,6 +12,7 @@ import {
   type DshTransportGlobal,
   type TransportFetch,
 } from '@miorin/dsh-http-bridge/client'
+import { hasAcpProfile, heroMayUseAcp, isAcpWakeOrSteer } from '../lib/acp.js'
 import {
   activeSessionRefusal,
   clientRewindBoundary,
@@ -21,6 +22,7 @@ import {
   inheritedInboxIds,
   parsePrepareResponse,
   type RewindBoundary,
+  type RewindPrepareResponse,
 } from './content.js'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
@@ -36,13 +38,17 @@ const MAX_LOAD_OLDER_STEPS = 200
 const PREPARE_TIMEOUT_MS = 15_000
 const FILE_TIMEOUT_MS = 30_000
 
+type RewindPlan =
+  | { readonly kind: 'create'; readonly agentPreset?: string; readonly reviewRoute: boolean }
+  | { readonly kind: 'fork'; readonly atSeq: number; readonly reviewRoute: boolean }
+
 export type ConfirmState =
   | {
     readonly mode: 'rewind'
     readonly sessionId: SessionId
     readonly displayTitle: string
     readonly node: ChatNode<'user'>
-    readonly boundary: RewindBoundary
+    readonly plan: RewindPlan
     readonly activity: readonly SessionActivity[]
     readonly pending: boolean
     readonly error?: string
@@ -64,6 +70,8 @@ export type ToastKind =
   | 'rewoundPartialAttachments'
   | 'rewoundNoAttachments'
   | 'rewindFailed'
+  | 'presetUnavailable'
+  | 'childNotReady'
   | 'archiveFailed'
   | 'unarchiveFailed'
 
@@ -101,6 +109,7 @@ type ExecuteOutcome =
     readonly hasText: boolean
   }
   | { readonly ok: false; readonly stage: 'before-switch' | 'archive'; readonly message: string }
+  | { readonly ok: false; readonly stage: 'preset-unavailable' | 'child-not-ready' }
   | {
     readonly ok: false
     readonly stage: 'archive-confirm'
@@ -237,7 +246,7 @@ export function createRewindController(
   async function prepareOnHost(
     sessionId: SessionId,
     seq: number,
-  ): Promise<{ boundary: RewindBoundary; activity: readonly SessionActivity[] } | undefined> {
+  ): Promise<RewindPrepareResponse | undefined> {
     try {
       const response = await fetchBridge(buildRouteUrl(PREPARE_PATH), {
         query: { sessionId, seq: String(seq) },
@@ -249,6 +258,24 @@ export function createRewindController(
       return parsePrepareResponse(data)
     } catch {
       return undefined
+    }
+  }
+
+  function planRewind(
+    sessionId: SessionId,
+    node: ChatNode<'user'>,
+    boundary: RewindBoundary,
+    acpOwned: boolean | undefined,
+  ): RewindPlan {
+    const reviewSource = acpOwned ?? hasAcpProfile(node.data.source)
+    if (boundary.kind === 'fork') return { ...boundary, reviewRoute: reviewSource }
+    // A fresh session uses the selector at send time. A historical ACP profile must
+    // neither overwrite that choice nor stand in for a recorded DSH preset.
+    const preset = acpOwned ? undefined : ctx.sessions.list.getSnapshot().byId[sessionId]?.projectionValues?.agentPreset
+    return {
+      kind: 'create',
+      reviewRoute: reviewSource || heroMayUseAcp(ctx),
+      ...typeof preset === 'string' && preset !== '' ? { agentPreset: preset } : {},
     }
   }
 
@@ -306,10 +333,10 @@ export function createRewindController(
   async function executeRewind(params: {
     readonly sessionId: SessionId
     readonly node: ChatNode<'user'>
-    readonly boundary: RewindBoundary
+    readonly plan: RewindPlan
     readonly stopActivity: boolean
   }): Promise<ExecuteOutcome> {
-    const { sessionId, node, boundary, stopActivity } = params
+    const { sessionId, node, plan, stopActivity } = params
     const sourceBinding = ctx.sessions.binding(sessionId)
     if (sourceBinding === undefined || lifetime.aborted) {
       return { ok: false, stage: 'before-switch', message: 'Session unavailable' }
@@ -326,47 +353,51 @@ export function createRewindController(
     const workspace = workspaces.items.find(item => item.sessionIds.includes(sessionId))
     const wasPinned = workspaces.pinnedSessionIds.includes(sessionId)
     const summary = sessions.byId[sessionId]
-    const rawPreset = summary?.projectionValues?.agentPreset
-    const agentPreset = typeof rawPreset === 'string' && rawPreset !== '' ? rawPreset : undefined
 
     let childId: SessionId
     try {
-      if (boundary.kind === 'fork') {
+      if (plan.kind === 'fork') {
         childId = await ctx.sessions.fork({
           sessionId,
-          atSeq: boundary.atSeq,
+          atSeq: plan.atSeq,
           increaseTitle: false,
         })
       } else {
         const baseCreateOpts: {
           workspaceId?: WorkspaceId
           cwd?: string
+          agentPreset?: string
         } = {}
         if (workspace !== undefined) baseCreateOpts.workspaceId = workspace.workspaceId
         else if (summary?.cwd !== undefined) baseCreateOpts.cwd = summary.cwd
-        if (agentPreset === undefined) {
-          childId = await ctx.sessions.create(baseCreateOpts)
-        } else {
-          try {
-            childId = await ctx.sessions.create({ ...baseCreateOpts, agentPreset })
-          } catch (error: unknown) {
-            if (!isInvalidPresetCreateError(error)) throw error
-            childId = await ctx.sessions.create(baseCreateOpts)
-          }
-        }
+        if (plan.agentPreset !== undefined) baseCreateOpts.agentPreset = plan.agentPreset
+        childId = await ctx.sessions.create(baseCreateOpts)
       }
     } catch (error: unknown) {
+      if (plan.kind === 'create' && plan.agentPreset !== undefined && isInvalidPresetCreateError(error)) {
+        return { ok: false, stage: 'preset-unavailable' }
+      }
       return { ok: false, stage: 'before-switch', message: errorMessageOf(error) }
     }
 
     try {
       await ctx.sessions.using(childId, { source: 'rewind', signal: lifetime }, async (reference) => {
-        if (boundary.kind === 'fork') {
-          await reference.ready
-          for (const itemId of inheritedInboxIds(reference.binding.session)) {
-            await reference.binding.session.updateQueue(itemId, { kind: 'remove' }).catch(() => {})
+        // using() waits for the initial history attempt, which can settle with a remote error.
+        const child = reference.binding.session
+        if (child.getSnapshot().openState !== 'open') throw new Error('Child history unavailable')
+        if (plan.kind === 'fork') {
+          // A fork can still have a temporary blank list row. The ACP Hero would
+          // route a draft in that row to a new remote session instead of DSH.
+          if (ctx.sessions.list.getSnapshot().byId[childId]?.blank !== false) {
+            await ctx.sessions.refresh()
+            if (ctx.sessions.list.getSnapshot().byId[childId]?.blank !== false) throw new Error('Fork history unavailable')
+          }
+          for (const itemId of inheritedInboxIds(child)) {
+            const result = await child.updateQueue(itemId, { kind: 'remove' })
+            if (!result.ok) throw new Error(result.error.message)
           }
         }
+        lifetime.throwIfAborted()
         if (text !== '') {
           const result = ctx.conversation.input.requestDraftInitialization(reference.binding, {
             prompt: text,
@@ -393,9 +424,10 @@ export function createRewindController(
           // Focus is best-effort if the editor mounts asynchronously after navigation.
         }
       })
-    } catch (error: unknown) {
+    } catch {
       clearPendingFiles(childId)
-      return { ok: false, stage: 'before-switch', message: errorMessageOf(error) }
+      // The Host already created a child. Do not offer to fork again from this dialog.
+      return { ok: false, stage: 'child-not-ready' }
     }
 
     if (lifetime.aborted) {
@@ -467,8 +499,41 @@ export function createRewindController(
     })
   }
 
+  function finishRewind(sessionId: SessionId, outcome: ExecuteOutcome): void {
+    if (lifetime.aborted) return
+    if (!outcome.ok && outcome.stage === 'before-switch' && confirm?.mode === 'rewind') {
+      confirm = { ...confirm, pending: false, error: outcome.message }
+      publish()
+      return
+    }
+    confirm = null
+    if (outcome.ok) {
+      showSuccessToast(sessionId, outcome.wasPinned, outcome.totalAttachments, outcome.failedAttachments)
+    } else if (outcome.stage === 'archive-confirm') {
+      confirm = {
+        mode: 'archive-only',
+        sessionId,
+        displayTitle: displayTitleOf(sessionId),
+        activity: outcome.activity,
+        wasPinned: outcome.wasPinned,
+        totalAttachments: outcome.totalAttachments,
+        failedAttachments: outcome.failedAttachments,
+        pending: false,
+      }
+      publish()
+    } else {
+      const warnings = {
+        'before-switch': 'rewindFailed',
+        'preset-unavailable': 'presetUnavailable',
+        'child-not-ready': 'childNotReady',
+        archive: 'archiveFailed',
+      } as const
+      showToast({ tone: 'warning', kind: warnings[outcome.stage] })
+    }
+  }
+
   async function requestRewind(sessionId: SessionId, node: ChatNode<'user'>): Promise<void> {
-    if (lifetime.aborted || busySessionId !== null) return
+    if (lifetime.aborted || busySessionId !== null || confirm !== null || isAcpWakeOrSteer(node.data.source)) return
     busySessionId = sessionId
     publish()
 
@@ -491,15 +556,16 @@ export function createRewindController(
         return
       }
 
-      const activity = prepared?.activity
-      if (activity !== undefined && hasNonTurnActivity(activity)) {
+      const activity = prepared?.activity ?? []
+      const plan = planRewind(sessionId, node, boundary, prepared?.acpOwned)
+      if (plan.reviewRoute || hasNonTurnActivity(activity)) {
         busySessionId = null
         confirm = {
           mode: 'rewind',
           sessionId,
           displayTitle: displayTitleOf(sessionId),
           node,
-          boundary,
+          plan,
           activity,
           pending: false,
         }
@@ -507,30 +573,9 @@ export function createRewindController(
         return
       }
 
-      const stopActivity = activity?.some(entry => entry.kind === 'turn') === true
-      const outcome = await executeRewind({ sessionId, node, boundary, stopActivity })
+      const outcome = await executeRewind({ sessionId, node, plan, stopActivity: activity.length > 0 })
       busySessionId = null
-      if (lifetime.aborted) return
-
-      if (outcome.ok) {
-        showSuccessToast(sessionId, outcome.wasPinned, outcome.totalAttachments, outcome.failedAttachments)
-      } else if (outcome.stage === 'before-switch') {
-        showToast({ tone: 'warning', kind: 'rewindFailed' })
-      } else if (outcome.stage === 'archive-confirm') {
-        confirm = {
-          mode: 'archive-only',
-          sessionId,
-          displayTitle: displayTitleOf(sessionId),
-          activity: outcome.activity,
-          wasPinned: outcome.wasPinned,
-          totalAttachments: outcome.totalAttachments,
-          failedAttachments: outcome.failedAttachments,
-          pending: false,
-        }
-        publish()
-      } else {
-        showToast({ tone: 'warning', kind: 'archiveFailed' })
-      }
+      finishRewind(sessionId, outcome)
     } catch {
       busySessionId = null
       if (!lifetime.aborted) showToast({ tone: 'warning', kind: 'rewindFailed' })
@@ -563,21 +608,10 @@ export function createRewindController(
     const outcome = await executeRewind({
       sessionId: active.sessionId,
       node: active.node,
-      boundary: active.boundary,
-      stopActivity: true,
+      plan: active.plan,
+      stopActivity: active.activity.length > 0,
     })
-    if (lifetime.aborted) return
-
-    if (outcome.ok) {
-      confirm = null
-      showSuccessToast(active.sessionId, outcome.wasPinned, outcome.totalAttachments, outcome.failedAttachments)
-    } else if (outcome.stage === 'before-switch') {
-      confirm = { ...active, pending: false, error: outcome.message }
-      publish()
-    } else {
-      confirm = null
-      showToast({ tone: 'warning', kind: 'archiveFailed' })
-    }
+    finishRewind(active.sessionId, outcome)
   }
 
   function cancelConfirm(): void {

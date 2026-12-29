@@ -6,13 +6,25 @@
 
 ## 验证
 
-- `npm test`：构建 `index.js`、`client.js`、`lib/rewind-host.js` 与工具脚本，
+- `npm test`：构建 `index.js`、`client.js`、`lib/acp.js`、`lib/rewind-host.js` 与工具脚本，
   并运行 `test/host.test.mts` 和 `test/client.test.mts` 全部单元测试。
 - `npm run check`：校验工具脚本构建、单元测试、TypeScript 类型、本地构建产物与 DSH 类型同步。
 - 工作区根目录下 `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-session-rewind`：
   校验清单、本地化字典与插件骨架完整性。
 
 ## 验证记录
+
+2026-12-29 在内存会话、模拟 ACP 代理和 jsdom 中联测回退控制器、ACP 输入框与会话管理器，10 个场景通过。
+DSH 原生发送只记录调用，未连接真实模型或浏览器。
+
+- 首轮分别选择 DSH、原 ACP 配置和另一 ACP 配置。
+  手动发送才触发收件，两个 ACP 配置均开启独立的远端会话。
+- 对空闲、运行中、休眠及已由 DSH 接管的会话回退第二轮，分支均交给 DSH。
+  已接管的会话回退首轮仍按新对话中的选择发送。
+- 确认前取消保留原草稿、置顶和进程。
+  成功归档的 6 个托管场景均释放本地写句柄，取消归档后按原编号恢复并续聊。
+  模拟拒绝归档时，新草稿和原进程均保留。
+  全程没有发出远端删除请求。
 
 2026-11-24 在 DSH `0.2.2-rc.5` 一次性 Web profile 与真实 Chrome（CDP）下完成端到端验收：
 

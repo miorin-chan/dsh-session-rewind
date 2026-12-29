@@ -4,6 +4,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import type {} from '@deepseek-ai/dsh-session-query'
 import type {} from '@deepseek-ai/dsh-workspace'
 import { registerFetchRoutes } from '@miorin/dsh-http-bridge/host'
+import { acpOwnership } from '../lib/acp.js'
 import { createRewindHostHandlers, FILE_PATH, PREPARE_PATH } from '../lib/rewind-host.js'
 
 export const inject = ['connection', 'attachments', 'sessionQuery']
@@ -15,6 +16,7 @@ export function apply(ctx: Context): void {
     sessionQuery: ctx.sessionQuery,
     attachments: ctx.attachments,
     queryActivity: sessionId => ctx.waterfall('workspace/session-activity', { sessionId }, () => Promise.resolve([])),
+    acpOwnership: sessionId => acpOwnership(ctx, sessionId),
     signal: lifetime.signal,
   })
 

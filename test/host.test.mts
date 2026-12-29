@@ -91,6 +91,22 @@ test('resolveRewindBoundary rejects invalid sequences, non-user messages, and no
   assert.equal(resolveRewindBoundary(events, 9), undefined)
 })
 
+test('ACP steering and wake messages share a user envelope but cannot serve as rewind prompts', () => {
+  const source = { kind: 'user', acpProfile: 'alpha' }
+  const content = [{ type: 'file', attachment: { attachmentId: 'file', name: 'notes', bytes: 1 } }]
+  const events = [
+    userMsg(0, { source, content }),
+    userMsg(1, { source: { ...source, acpSteer: true }, content }),
+    userMsg(2, { source: { ...source, acpWake: { source: 'time', summary: 'Wake' } }, content }),
+  ]
+  assert.deepEqual(resolveRewindBoundary(events, 0), { kind: 'create' })
+  assert.ok(locateUserFileAttachment(events, 0, 0, 'file'))
+  for (const seq of [1, 2]) {
+    assert.equal(resolveRewindBoundary(events, seq), undefined)
+    assert.equal(locateUserFileAttachment(events, seq, 0, 'file'), undefined)
+  }
+})
+
 test('locateUserFileAttachment validates seq, part index, kind, and attachmentId', () => {
   const events = makeTurnEvents({ withPostTurnMetadata: true })
   const ref = locateUserFileAttachment(events, 11, 2, 'att-file-2')
@@ -234,8 +250,10 @@ test('host apply registers both GET routes, queries activity waterfall, and disp
   const disposers = []
   let observedSignal
   let waterfallPayload
+  let acpSessions
 
   apply({
+    get(name) { return name === 'acpSessions' ? acpSessions : undefined },
     effect: (fn) => {
       const dispose = fn()
       if (typeof dispose === 'function') disposers.push(dispose)
@@ -278,6 +296,12 @@ test('host apply registers both GET routes, queries activity waterfall, and disp
     activity: [{ kind: 'subagent', items: [{ id: 'sub-1', label: 'Worker' }] }],
   })
   assert.equal(observedSignal.aborted, false)
+
+  for (const acpOwned of [true, false]) {
+    acpSessions = { isAcpOwned: id => id === 's1' && acpOwned }
+    const prepared = await routes.get(PREPARE_PATH).fetch(new Request(`http://localhost${PREPARE_PATH}?sessionId=s1&seq=7`))
+    assert.equal((await prepared.json()).acpOwned, acpOwned)
+  }
 
   for (const dispose of disposers.reverse()) await dispose()
   assert.equal(routes.size, 0)

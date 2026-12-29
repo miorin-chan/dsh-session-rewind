@@ -75,8 +75,12 @@ function makeHarness({
   turns = new Map([[1, { end: { seq: 5 } }]]),
   olderPages = [],
   inbox = { 'next-turn': [], 'next-step': [] },
+  removeQueueImpl = async () => ({ ok: true, value: { accepted: true } }),
   readAttachmentImpl = async () => ({ ok: false }),
   forkImpl = async () => 's-fork',
+  forkBlank = false,
+  refreshImpl = async () => {},
+  childOpenState = 'open',
   createImpl = async () => 's-fresh',
   archiveImpl = async () => {},
   unarchiveImpl = async () => {},
@@ -111,6 +115,7 @@ function makeHarness({
     sessionId: id,
     ctx: { tag: `child-ctx-${id}` },
     session: {
+      getSnapshot: () => ({ openState: childOpenState }),
       projections: {
         faceOf: faceName => ({
           getSnapshot: () => (faceName === 'inbox' ? childInbox : undefined),
@@ -119,12 +124,14 @@ function makeHarness({
       updateQueue: async (itemId, op) => {
         removedQueueItems.push([itemId, op])
         calls.push(['updateQueue', itemId, op.kind])
-        if (op.kind === 'remove') {
+        const result = await removeQueueImpl(itemId)
+        if (op.kind === 'remove' && result.ok) {
           childInbox = {
             'next-turn': (childInbox['next-turn'] ?? []).filter(i => i.id !== itemId),
             'next-step': (childInbox['next-step'] ?? []).filter(i => i.id !== itemId),
           }
         }
+        return result
       },
     },
   })
@@ -139,7 +146,13 @@ function makeHarness({
         },
         async fork(req) {
           calls.push(['fork', req])
-          return forkImpl(req)
+          const id = await forkImpl(req)
+          sessionsById[id] = { id, blank: forkBlank }
+          return id
+        },
+        async refresh() {
+          calls.push(['refresh'])
+          await refreshImpl(sessionsById)
         },
         async create(req) {
           calls.push(['create', req])
@@ -235,12 +248,12 @@ function makeHarness({
   }
 }
 
-function userNode({ turn, seq, content }) {
+function userNode({ turn, seq, content, source = { kind: 'user' } }) {
   return {
     kind: 'user',
     key: `user-${seq}`,
     location: { kind: 'step', turn: { turn }, step: { step: 1 } },
-    data: { seq, content },
+    data: { seq, content, source },
   }
 }
 
@@ -269,6 +282,10 @@ test('client plugin registers expected slots, selects only user rows, preserves 
   const rowEntry = h.slots.require('conversation.chat.user.before')
   assert.equal(rowEntry.options.priority, 100)
   assert.equal(rowEntry.options.select({ kind: 'user' }), true)
+  const source = { kind: 'user', acpProfile: 'alpha' }
+  assert.equal(rowEntry.options.select({ kind: 'user', source }), true)
+  assert.equal(rowEntry.options.select({ kind: 'user', source: { ...source, acpWake: { source: 'alarm', summary: 'Check' } } }), null)
+  assert.equal(rowEntry.options.select({ kind: 'user', source: { ...source, acpSteer: true } }), null)
   assert.equal(rowEntry.options.select({ kind: 'steering' }), null)
   assert.equal(rowEntry.options.select({ kind: 'context' }), null)
 
@@ -345,6 +362,7 @@ test('content helpers extract multimedia payloads, compute boundaries, and valid
   )
   assert.equal(parsePrepareResponse({ boundary: { kind: 'fork', atSeq: -1 }, activity: [] }), undefined)
   assert.equal(parsePrepareResponse({ boundary: { kind: 'create' } }), undefined)
+  assert.equal(parsePrepareResponse({ boundary: { kind: 'create' }, activity: [], acpOwned: 'false' }), undefined)
 
   assert.deepEqual(
     inheritedInboxIds({
@@ -460,8 +478,7 @@ test('Turn > 1 happy path forks cleanly, restores text+multimedia, clears inbox,
   h.dispose()
 })
 
-test('Turn 1 attachment-only creates a fresh session without sessionId and falls back on unknown preset', async () => {
-  let createAttempt = 0
+test('Turn 1 attachment-only creates a fresh session with the original preset', async () => {
   const h = makeHarness({
     async readAttachmentImpl(ref) {
       return {
@@ -471,16 +488,6 @@ test('Turn 1 attachment-only creates a fresh session without sessionId and falls
           attachment: { attachmentId: ref.attachmentId, mediaType: 'image/png', name: 'clip.png' },
         },
       }
-    },
-    async createImpl() {
-      createAttempt += 1
-      if (createAttempt === 1) {
-        throw Object.assign(new Error('missing preset'), {
-          name: 'SessionCreateError',
-          rpcError: { code: 'agent-preset/not-found', message: 'not found' },
-        })
-      }
-      return 's-fresh'
     },
     async fetchImpl() {
       return Response.json({ boundary: { kind: 'create' }, activity: [] })
@@ -495,13 +502,177 @@ test('Turn 1 attachment-only creates a fresh session without sessionId and falls
   await h.controller.requestRewind('s-1', node)
 
   const creates = h.calls.filter(c => c[0] === 'create').map(c => c[1])
-  assert.deepEqual(creates, [
-    { workspaceId: 'ws-1', agentPreset: 'coder' },
-    { workspaceId: 'ws-1' },
-  ])
+  assert.deepEqual(creates, [{ workspaceId: 'ws-1', agentPreset: 'coder' }])
   assert.equal(h.draftInitCalls.length, 0, 'attachment-only skips prompt draft initialization')
   assert.equal(h.controller.peekPendingFiles('s-fresh')[0].name, 'clip.png')
   assert.equal(h.controller.getSnapshot().toast.kind, 'rewound')
+  h.dispose()
+})
+
+test('a missing or invalid recorded DSH preset never falls through to a different agent', async () => {
+  for (const code of ['agent-preset/not-found', 'agent-preset/invalid']) {
+    const h = makeHarness({
+      async createImpl({ agentPreset }) {
+        if (!agentPreset) return 's-wrong-agent'
+        throw Object.assign(new Error('missing preset'), { name: 'SessionCreateError', rpcError: { code } })
+      },
+    })
+    await h.controller.requestRewind('s-1', userNode({ turn: 1, seq: 2, content: [{ type: 'text', text: 'private' }] }))
+    assert.deepEqual(h.calls, [['create', { workspaceId: 'ws-1', agentPreset: 'coder' }]])
+    assert.equal(h.controller.getSnapshot().toast.kind, 'presetUnavailable')
+    h.dispose()
+  }
+})
+
+test('a first ACP turn restores only a draft after reviewing the blank-session selector and permits cancellation', async () => {
+  const h = makeHarness({
+    async fetchImpl() { return Response.json({ boundary: { kind: 'create' }, activity: [], acpOwned: true }) },
+    workspacesState: {
+      items: [{ workspaceId: 'ws-1', sessionIds: ['s-1'] }], pinnedSessionIds: ['s-1'], archivedSessionIds: [],
+    },
+  })
+  const node = userNode({ turn: 1, seq: 2, content: [{ type: 'text', text: 'private' }] })
+  for (const target of [{ kind: 'native' }, { kind: 'acp', profileId: 'alpha' }, { kind: 'acp', profileId: 'beta' }]) {
+    h.ctx.setService('acpActiveSession', { getHeroTarget: () => target })
+    await h.controller.requestRewind('s-1', node)
+    const modal = h.renderOverlay().props.children[1].props
+    assert.equal(modal.title, labels.en.confirmRouteTitle)
+    assert.ok(JSON.stringify(modal.children).includes(labels.en.confirmCreateRoute))
+    assert.equal(modal.footer.props.children[1].props.children, labels.en.rewind)
+    assert.deepEqual(h.calls, [])
+    modal.onClose()
+    assert.equal(h.controller.getSnapshot().confirm, null)
+  }
+  await h.controller.requestRewind('s-1', node)
+  await Promise.all([h.controller.confirmAndProceed(), h.controller.confirmAndProceed(), h.controller.requestRewind('s-1', node)])
+  assert.deepEqual(h.calls.filter(([name]) => name === 'create'), [['create', { workspaceId: 'ws-1' }]])
+  assert.deepEqual(h.draftInitCalls, [{ prompt: 'private', whenDraftExists: 'replace' }])
+  assert.deepEqual(h.calls.at(-1), ['archiveSession', 's-1', undefined])
+  assert.deepEqual(h.controller.getSnapshot().toast.unarchive, { sessionId: 's-1', wasPinned: true })
+  h.dispose()
+})
+
+test('a DSH takeover outranks ACP history, and a blank session set to ACP still requires review', async () => {
+  const h = makeHarness({
+    async fetchImpl() { return Response.json({ boundary: { kind: 'create' }, activity: [], acpOwned: false }) },
+  })
+  const node = userNode({ turn: 1, seq: 2, content: [], source: { kind: 'user', acpProfile: 'alpha' } })
+  h.ctx.setService('acpActiveSession', { getHeroTarget: () => ({ kind: 'acp', profileId: 'beta' }) })
+  await h.controller.requestRewind('s-1', node)
+  assert.equal(h.controller.getSnapshot().confirm?.mode, 'rewind')
+  h.controller.cancelConfirm()
+  assert.deepEqual(h.calls, [])
+  h.ctx.setService('acpActiveSession', { getHeroTarget: () => ({ kind: 'native' }) })
+  await h.controller.requestRewind('s-1', node)
+  assert.equal(h.controller.getSnapshot().confirm, null)
+  assert.deepEqual(h.calls[0], ['create', { workspaceId: 'ws-1', agentPreset: 'coder' }])
+  h.dispose()
+})
+
+test('an ACP fork reviews DSH resubmission and running work together, without redirecting later native forks', async () => {
+  let acpOwned = true
+  const h = makeHarness({
+    async fetchImpl() { return Response.json({ boundary: { kind: 'fork', atSeq: 5 }, activity: [{ kind: 'turn' }], acpOwned }) },
+  })
+  h.ctx.setService('acpActiveSession', { getHeroTarget: () => ({ kind: 'acp', profileId: 'beta' }) })
+  const node = userNode({ turn: 2, seq: 7, content: [{ type: 'text', text: 'edit' }], source: { kind: 'user', acpProfile: 'alpha' } })
+  await h.controller.requestRewind('s-1', node)
+  assert.deepEqual(h.calls, [])
+  const modal = h.renderOverlay().props.children[1].props
+  assert.equal(modal.title, labels.en.confirmTitle)
+  assert.ok(JSON.stringify(modal.children).includes(labels.en.confirmForkRoute))
+  assert.ok(JSON.stringify(modal.children).includes(labels.en.activityTurn))
+  await h.controller.confirmAndProceed()
+  assert.deepEqual(h.calls[0], ['fork', { sessionId: 's-1', atSeq: 5, increaseTitle: false }])
+  assert.deepEqual(h.draftInitCalls, [{ prompt: 'edit', whenDraftExists: 'replace' }])
+  assert.deepEqual(h.calls.at(-1), ['archiveSession', 's-1', { stopActivity: true }])
+  await h.controller.unarchiveOriginal('s-1', false)
+  acpOwned = false
+  await h.controller.requestRewind('s-1', node)
+  assert.equal(h.controller.getSnapshot().confirm, null)
+  assert.equal(h.calls.filter(([name]) => name === 'fork').length, 2)
+  h.dispose()
+})
+
+test('offline prepare still warns on ACP history and never grants blanket stop permission for late work', async () => {
+  const h = makeHarness({
+    async archiveImpl(_id, opts) {
+      if (!opts) throw Object.assign(new Error('active job'), {
+        name: 'WorkspaceArchiveError',
+        rpcError: { code: 'workspace/session-active', details: { activity: [{ kind: 'job' }] } },
+      })
+    },
+  })
+  const node = userNode({ turn: 2, seq: 7, content: [], source: { kind: 'user', acpProfile: 'alpha' } })
+  await h.controller.requestRewind('s-1', node)
+  assert.equal(h.controller.getSnapshot().confirm?.mode, 'rewind')
+  assert.deepEqual(h.calls, [])
+  await h.controller.confirmAndProceed()
+  assert.deepEqual(h.calls.at(-1), ['archiveSession', 's-1', undefined])
+  assert.equal(h.controller.getSnapshot().confirm?.mode, 'archive-only')
+  const modal = h.renderOverlay().props.children[1].props
+  assert.equal(modal.title, labels.en.confirmArchiveTitle)
+  assert.equal(modal.description, labels.en.confirmArchiveDesc)
+  const pending = h.controller.confirmAndProceed()
+  assert.ok(JSON.stringify(h.renderOverlay().props.children[1].props.children).includes(labels.en.confirmArchivePending))
+  await pending
+  assert.equal(h.calls.filter(([name]) => name === 'fork').length, 1)
+  assert.deepEqual(h.calls.at(-1), ['archiveSession', 's-1', { stopActivity: true }])
+  h.dispose()
+})
+
+test('offline prepare cannot turn an ACP wake or steer into a draft, even through a direct controller call', async () => {
+  const h = makeHarness({ fetchImpl: async () => { throw new Error('offline') } })
+  for (const extra of [{ acpWake: { source: 'bot', summary: 'Ready' } }, { acpSteer: true }]) {
+    await h.controller.requestRewind('s-1', userNode({
+      turn: 1, seq: 2, content: [{ type: 'text', text: 'private' }], source: { kind: 'user', acpProfile: 'alpha', ...extra },
+    }))
+    assert.equal(h.controller.getSnapshot().confirm, null)
+    assert.deepEqual(h.calls, [])
+  }
+  h.dispose()
+})
+
+test('a temporary blank row must settle before restoring a fork draft that Hero could intercept', async () => {
+  for (const settled of [true, false]) {
+    const h = makeHarness({
+      forkBlank: true,
+      async refreshImpl(rows) { if (settled) rows['s-fork'].blank = false },
+    })
+    h.ctx.setService('acpActiveSession', { getHeroTarget: () => ({ kind: 'acp', profileId: 'beta' }) })
+    await h.controller.requestRewind('s-1', userNode({
+      turn: 2, seq: 7, content: [{ type: 'text', text: 'edit' }], source: { kind: 'user', acpProfile: 'alpha' },
+    }))
+    await h.controller.confirmAndProceed()
+    const names = h.calls.map(([name]) => name)
+    assert.deepEqual(names.slice(0, 3), ['fork', 'using.enter', 'refresh'])
+    assert.equal(names.includes('draftInit'), settled)
+    assert.equal(names.includes('openSession'), settled)
+    assert.equal(names.includes('archiveSession'), settled)
+    assert.equal(h.controller.getSnapshot().toast?.kind, settled ? 'rewound' : 'childNotReady')
+    assert.equal(h.controller.getSnapshot().confirm, null)
+    h.dispose()
+  }
+})
+
+test('a completed but unsuccessful history open never restores a draft or archives the source', async () => {
+  const h = makeHarness({ childOpenState: 'error', inbox: { 'next-turn': [{ id: 'pending' }] } })
+  await h.controller.requestRewind('s-1', userNode({ turn: 2, seq: 7, content: [{ type: 'text', text: 'edit' }] }))
+  assert.deepEqual(h.calls.map(([name]) => name), ['fork', 'using.enter', 'using.exit'])
+  assert.equal(h.controller.getSnapshot().toast?.kind, 'childNotReady')
+  h.dispose()
+})
+
+test('failure to remove inherited pending prompts stops before opening or archiving', async () => {
+  const h = makeHarness({
+    inbox: { 'next-turn': [{ id: 'pending' }] },
+    removeQueueImpl: async () => ({ ok: false, error: { code: 'session/writer-held', message: 'writer held' } }),
+  })
+  await h.controller.requestRewind('s-1', userNode({ turn: 2, seq: 7, content: [{ type: 'text', text: 'edit' }] }))
+  assert.deepEqual(h.removedQueueItems, [['pending', { kind: 'remove' }]])
+  assert.equal(h.calls.some(([name]) => ['draftInit', 'openSession', 'archiveSession'].includes(name)), false)
+  assert.equal(h.controller.getSnapshot().toast?.kind, 'childNotReady')
+  assert.equal(h.renderOverlay().props.children[0].props.text, labels.en.childNotReady)
   h.dispose()
 })
 
