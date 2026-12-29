@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.7 — 2026-12-29
+
+- Confirm acp rewind destinations and guard draft restoration.
+- Adopt shared createPortal helper.
+
 ## 0.1.6 — 2026-12-28
 
 - Use the DSH transport for rewind requests and attachment recovery even when it becomes available after startup.
