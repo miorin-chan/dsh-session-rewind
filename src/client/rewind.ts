@@ -51,7 +51,7 @@ export type ConfirmState =
     readonly plan: RewindPlan
     readonly activity: readonly SessionActivity[]
     readonly pending: boolean
-    readonly error?: string
+    readonly error?: string | { readonly key: 'attachmentsUnavailable' }
   }
   | {
     readonly mode: 'archive-only'
@@ -70,6 +70,7 @@ export type ToastKind =
   | 'rewoundPartialAttachments'
   | 'rewoundNoAttachments'
   | 'rewindFailed'
+  | 'attachmentsUnavailable'
   | 'presetUnavailable'
   | 'childNotReady'
   | 'archiveFailed'
@@ -109,7 +110,7 @@ type ExecuteOutcome =
     readonly hasText: boolean
   }
   | { readonly ok: false; readonly stage: 'before-switch' | 'archive'; readonly message: string }
-  | { readonly ok: false; readonly stage: 'preset-unavailable' | 'child-not-ready' }
+  | { readonly ok: false; readonly stage: 'attachments-unavailable' | 'preset-unavailable' | 'child-not-ready' }
   | {
     readonly ok: false
     readonly stage: 'archive-confirm'
@@ -347,6 +348,9 @@ export function createRewindController(
     if (lifetime.aborted) {
       return { ok: false, stage: 'before-switch', message: 'Aborted' }
     }
+    if (text.trim() === '' && files.length === 0 && failedAttachments > 0) {
+      return { ok: false, stage: 'attachments-unavailable' }
+    }
 
     const workspaces = ctx.workspaces.list.getSnapshot()
     const sessions = ctx.sessions.list.getSnapshot()
@@ -501,8 +505,13 @@ export function createRewindController(
 
   function finishRewind(sessionId: SessionId, outcome: ExecuteOutcome): void {
     if (lifetime.aborted) return
-    if (!outcome.ok && outcome.stage === 'before-switch' && confirm?.mode === 'rewind') {
-      confirm = { ...confirm, pending: false, error: outcome.message }
+    if (!outcome.ok && confirm?.mode === 'rewind'
+      && (outcome.stage === 'before-switch' || outcome.stage === 'attachments-unavailable')) {
+      confirm = {
+        ...confirm,
+        pending: false,
+        error: outcome.stage === 'before-switch' ? outcome.message : { key: 'attachmentsUnavailable' },
+      }
       publish()
       return
     }
@@ -524,6 +533,7 @@ export function createRewindController(
     } else {
       const warnings = {
         'before-switch': 'rewindFailed',
+        'attachments-unavailable': 'attachmentsUnavailable',
         'preset-unavailable': 'presetUnavailable',
         'child-not-ready': 'childNotReady',
         archive: 'archiveFailed',
@@ -585,7 +595,7 @@ export function createRewindController(
   async function confirmAndProceed(): Promise<void> {
     const active = confirm
     if (active === null || active.pending || lifetime.aborted) return
-    confirm = { ...active, pending: true }
+    confirm = { ...active, pending: true, error: undefined }
     publish()
 
     if (active.mode === 'archive-only') {

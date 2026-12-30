@@ -753,7 +753,7 @@ test('host unavailable falls back to loadOlder + client boundary and handles arc
   h.dispose()
 })
 
-test('handles attachment failures, fork/archive failures, unarchive failures, and busy re-entrancy safely', async () => {
+test('an attachment-only fork keeps readable files and warns about missing ones', async () => {
   const partial = makeHarness({
     async readAttachmentImpl(ref) {
       if (ref.attachmentId === 'img-ok') {
@@ -783,20 +783,90 @@ test('handles attachment failures, fork/archive failures, unarchive failures, an
   assert.equal(partial.controller.getSnapshot().toast.kind, 'rewoundPartialAttachments')
   assert.equal(partial.controller.getSnapshot().toast.count, 1)
   assert.equal(partial.controller.getSnapshot().toast.tone, 'warning')
+  assert.deepEqual(partial.controller.takePendingFiles('s-fork').map(file => file.name), ['ok.png'])
+  assert.deepEqual(partial.calls.at(-1), ['archiveSession', 's-1', undefined])
   partial.dispose()
+})
 
-  const totalAttFail = makeHarness({
-    async readAttachmentImpl() { return { ok: false } },
-    async fetchImpl() { return Response.json({ boundary: { kind: 'create' }, activity: [] }) },
-  })
-  await totalAttFail.controller.requestRewind('s-1', userNode({
+test('text still becomes a draft when all attachments fail', async () => {
+  const h = makeHarness()
+  await h.controller.requestRewind('s-1', userNode({
     turn: 1,
     seq: 2,
-    content: [{ type: 'image', attachment: { attachmentId: 'img-bad', mediaType: 'image/png' } }],
+    content: [
+      { type: 'text', text: 'keep this' },
+      { type: 'image', attachment: { attachmentId: 'img-bad', mediaType: 'image/png' } },
+    ],
   }))
-  assert.equal(totalAttFail.controller.getSnapshot().toast.kind, 'rewoundNoAttachments')
-  totalAttFail.dispose()
+  assert.deepEqual(h.draftInitCalls, [{ prompt: 'keep this', whenDraftExists: 'replace' }])
+  assert.equal(h.controller.getSnapshot().toast.kind, 'rewoundNoAttachments')
+  assert.deepEqual(h.calls.at(-1), ['archiveSession', 's-1', undefined])
+  h.dispose()
+})
 
+test('an unreadable attachment-only first turn leaves the running turn untouched and allows retry', async () => {
+  let readable = false
+  const h = makeHarness({
+    async fetchImpl() { return Response.json({ boundary: { kind: 'create' }, activity: [{ kind: 'turn' }] }) },
+    async readAttachmentImpl(attachment) {
+      if (!readable) return { ok: false }
+      return { ok: true, value: { attachment, data: new Uint8Array([1]).buffer } }
+    },
+  })
+  const node = userNode({
+    turn: 1,
+    seq: 2,
+    content: [{ type: 'image', attachment: { attachmentId: 'img', mediaType: 'image/png', name: 'clip.png' } }],
+  })
+  await h.controller.requestRewind('s-1', node)
+  assert.deepEqual(h.calls, [])
+  const { busySessionId, confirm, toast } = h.controller.getSnapshot()
+  assert.equal(busySessionId, null)
+  assert.equal(confirm, null)
+  assert.equal(toast.tone, 'warning')
+  assert.equal(toast.unarchive, undefined)
+  assert.equal(h.renderOverlay().props.children[0].props.text, labels.en.attachmentsUnavailable)
+
+  readable = true
+  await h.controller.requestRewind('s-1', node)
+  assert.equal(h.controller.takePendingFiles('s-fresh')[0].name, 'clip.png')
+  assert.equal(h.controller.getSnapshot().toast.kind, 'rewound')
+  h.dispose()
+})
+
+test('an unreadable attachment-only fork can be retried in the dialog without stopping work', async () => {
+  let readable = false
+  const h = makeHarness({
+    async fetchImpl(url) {
+      if (url.includes('/prepare')) return Response.json({ boundary: { kind: 'fork', atSeq: 5 }, activity: [{ kind: 'job' }] })
+      return readable ? new Response('hello') : new Response(null, { status: 404 })
+    },
+  })
+  await h.controller.requestRewind('s-1', userNode({
+    turn: 2,
+    seq: 7,
+    content: [
+      { type: 'text', text: '  ' },
+      { type: 'file', attachment: { attachmentId: 'file', name: 'notes.txt', bytes: 5 } },
+    ],
+  }))
+  await h.controller.confirmAndProceed()
+  assert.deepEqual(h.calls, [])
+  const modal = h.renderOverlay().props.children[1].props
+  assert.equal(modal.children.find(child => child?.props?.role === 'alert').props.children, labels.en.attachmentsUnavailable)
+  assert.equal(modal.footer.props.children[1].props.disabled, false)
+
+  readable = true
+  const retry = h.controller.confirmAndProceed()
+  assert.equal(h.controller.getSnapshot().confirm.error, undefined)
+  await retry
+  assert.equal(h.controller.getSnapshot().confirm, null)
+  assert.equal(await h.controller.takePendingFiles('s-fork')[0].text(), 'hello')
+  assert.deepEqual(h.calls.at(-1), ['archiveSession', 's-1', { stopActivity: true }])
+  h.dispose()
+})
+
+test('handles fork/archive failures, unarchive failures, and busy re-entrancy safely', async () => {
   // Fork failure must not switch or archive, and unarchive failure shows warning toast.
   let releaseFork
   const forkGate = new Promise(resolve => { releaseFork = resolve })

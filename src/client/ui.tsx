@@ -360,6 +360,8 @@ function toastCopy(toast: ToastState, t: TranslateFn): string {
       return t('rewoundNoAttachments')
     case 'rewindFailed':
       return t('rewindFailed')
+    case 'attachmentsUnavailable':
+      return t('attachmentsUnavailable')
     case 'presetUnavailable':
       return t('presetUnavailable')
     case 'childNotReady':
@@ -490,7 +492,7 @@ export function RewindOverlay(
                 overflowWrap: 'anywhere',
               }}
             >
-              {confirm.error}
+              {typeof confirm.error === 'string' ? confirm.error : t(confirm.error.key)}
             </div>
           )}
         </Modal>
