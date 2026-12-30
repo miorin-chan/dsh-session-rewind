@@ -7,10 +7,11 @@ import { registerFetchRoutes } from '@miorin/dsh-http-bridge/host'
 import { acpOwnership } from '../lib/acp.js'
 import { createRewindHostHandlers, FILE_PATH, PREPARE_PATH } from '../lib/rewind-host.js'
 
-export const inject = ['connection', 'attachments', 'sessionQuery']
+export const inject = ['connection', 'attachments', 'sessionQuery'] satisfies (keyof Context)[]
+type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get' | 'waterfall'>
 
 /** Mount authenticated rewind preparation and file-read routes on the Host. */
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   const lifetime = new AbortController()
   const { handlePrepare, handleFile } = createRewindHostHandlers({
     sessionQuery: ctx.sessionQuery,

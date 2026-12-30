@@ -26,10 +26,11 @@ export const inject = [
   'uiConversation',
   'uiWorkspace',
   'workspaces',
-]
+] satisfies (keyof Context)[]
+export type PluginContext = Pick<Context, (typeof inject)[number] | 'effect' | 'get'>
 
 /** Register the rewind locale dictionary, user-message control, attachment restorer, and overlay. */
-export function apply(ctx: Context): void {
+export function apply(ctx: PluginContext): void {
   ctx.effect(() => ctx.locale.register(namespace, labels))
   ctx.effect(() => {
     const lifetime = new AbortController()

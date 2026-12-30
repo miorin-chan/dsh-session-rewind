@@ -16,7 +16,7 @@ export function hasAcpProfile(source: unknown): boolean {
 
 // Both @miorin/dsh-acp-agents companion services are optional. Check their capabilities
 // at the point of use so loading or unloading the other plugin needs no re-registration.
-export function acpOwnership(ctx: Context, sessionId: string): boolean | undefined {
+export function acpOwnership(ctx: Pick<Context, 'get'>, sessionId: string): boolean | undefined {
   const sessions: unknown = typeof ctx.get === 'function' ? ctx.get('acpSessions') : undefined
   if (!isRecord(sessions) || typeof sessions.isAcpOwned !== 'function') return undefined
   const owned: unknown = sessions.isAcpOwned(sessionId)
@@ -24,7 +24,7 @@ export function acpOwnership(ctx: Context, sessionId: string): boolean | undefin
 }
 
 /** Older ACP clients cannot report the effective blank-session selection. */
-export function heroMayUseAcp(ctx: Context): boolean {
+export function heroMayUseAcp(ctx: Pick<Context, 'get'>): boolean {
   const active: unknown = typeof ctx.get === 'function' ? ctx.get('acpActiveSession') : undefined
   if (!isRecord(active)) return false
   if (typeof active.getHeroTarget !== 'function') return true

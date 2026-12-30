@@ -1,4 +1,3 @@
-import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry/types'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionActivity, WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -13,6 +12,7 @@ import {
   type TransportFetch,
 } from '@miorin/dsh-http-bridge/client'
 import { hasAcpProfile, heroMayUseAcp, isAcpWakeOrSteer } from '../lib/acp.js'
+import type { PluginContext } from './index.js'
 import {
   activeSessionRefusal,
   clientRewindBoundary,
@@ -146,7 +146,7 @@ function errorMessageOf(error: unknown): string {
 
 /** Coordinates session rewind, multimedia extraction, confirmation, and unarchive toasts. */
 export function createRewindController(
-  ctx: Context,
+  ctx: PluginContext,
   lifetime: AbortSignal,
   deps: RewindControllerDeps = {},
 ) {
