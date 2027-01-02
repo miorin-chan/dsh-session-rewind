@@ -6,9 +6,9 @@
 
 ## 验证
 
-- `npm test`：构建 `index.js`、`client.js`、`lib/acp.js`、`lib/rewind-host.js` 与工具脚本，
+- `pnpm test`：构建 `index.js`、`client.js`、`lib/acp.js`、`lib/rewind-host.js` 与工具脚本，
   并运行 `test/host.test.mts` 和 `test/client.test.mts` 全部单元测试。
-- `npm run check`：校验工具脚本构建、单元测试、TypeScript 类型、本地构建产物与 DSH 类型同步。
+- `pnpm run check`：校验工具脚本构建、单元测试、TypeScript 类型、本地构建产物与 DSH 类型同步。
 - 工作区根目录下 `node tools/new-dsh-plugin/cli.mts --check plugins/dsh-session-rewind`：
   校验清单、本地化字典与插件骨架完整性。
 
