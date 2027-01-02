@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
-import { createPortal } from '@miorin/dsh-client-micro-ui/portal'
+import { createPortal } from '@miorin/workbench-ui/portal'
 // Runtime components seeded by DSH 0.2.2-rc.5 from @deepseek-ai/dsh-client-ui-primitives src/index.ts
 // (Button, IconWarningOutlineRegular, Modal, Toast, Tooltip).
 import {
