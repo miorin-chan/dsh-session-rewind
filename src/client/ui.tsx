@@ -15,11 +15,12 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
-import { isUserChatNode, turnOf } from './content.js'
+import { isAcpWakeOrSteer } from '../lib/acp.js'
+import { findUserChatNode, turnOf } from './content.js'
 import { namespace, type LabelKey } from './labels.js'
 import type { RewindController, ToastState } from './rewind.js'
 
-export const rowSlot = 'conversation.chat.user.before'
+export const rowSlot = 'conversation.chat.user-actions'
 export const inputSlot = 'conversation.input.right'
 export const overlaySlot = 'shell.overlay'
 
@@ -69,15 +70,16 @@ function RewindPortalSeat({
 }) {
   const [seat, setSeat] = useState<{ host: HTMLSpanElement; className: string } | null>(null)
   useLayoutEffect(() => {
-    const bubble = anchorRef.current?.closest(`[data-slot="${rowSlot}"]`)?.parentElement
-    if (bubble === null || bubble === undefined) return
-    // DSH 0.2.2-rc.5, @deepseek-ai/dsh-client-ui-chat
-    // src/client/chat/MessageItem.tsx (UserStyleBubble) and MessageIconActions.tsx.
+    const actions = anchorRef.current?.closest('[data-clock="start"]')
+    if (actions === null || actions === undefined) return
+    // DSH 0.4.1-alpha.2, @deepseek-ai/dsh-client-ui-chat
+    // src/client/chat/MessageItem.tsx (UserMessageNodeView) and MessageIconActions.tsx.
     // Reuse the native actions row and Copy button class; insert only our portal seat before Copy.
-    const copy = bubble.querySelector<HTMLButtonElement>(':scope > [data-clock="start"] > button')
+    const copy = actions.querySelector<HTMLButtonElement>(':scope > button')
     if (copy === null || copy.className === '') return
     const host = copy.ownerDocument.createElement('span')
     host.style.display = 'contents'
+    host.dataset.plugin = '@miorin/dsh-session-rewind'
     copy.before(host)
     setSeat({ host, className: copy.className })
     return () => {
@@ -144,6 +146,7 @@ export function MessageRewind(
   const {
     controller,
     sessionId,
+    messageId,
     useSession,
     useChat,
     useWorkspaces,
@@ -152,42 +155,40 @@ export function MessageRewind(
     t,
   } = props
   const marker = useRef<HTMLSpanElement>(null)
-  const [nodeKey, setNodeKey] = useState<string | null>(null)
 
   const snapshot = useSyncExternalStore(
     controller?.subscribe ?? (() => () => {}),
     controller?.getSnapshot ?? (() => null),
   )
   const subagent = useSession(state => state.subagent)
-  const archived = useWorkspaces(state => state.archivedSessionIds.includes(sessionId))
+  const hidden = useWorkspaces(
+    state => state.archivedSessionIds.includes(sessionId)
+      || state.deletingSessionIds?.includes(sessionId) === true,
+  )
   const workspaceId = useWorkspaces(
     state => state.items.find(item => item.sessionIds.includes(sessionId))?.workspaceId,
   )
   const canArchive = useAccess('workspace/archiveSession')
   const canFork = useAccess('session/fork')
   const canCreateGlobal = useAccess('session/create')
-  const node = useChat(chat => (nodeKey === null ? undefined : chat.nodes.get(nodeKey)))
-
-  useLayoutEffect(() => {
-    const key = marker.current?.closest('[data-chat-node-key]')?.getAttribute('data-chat-node-key') ?? null
-    setNodeKey(previous => (previous === key ? previous : key))
-  }, [sessionId])
-
-  const userNode = isUserChatNode(node) ? node : undefined
+  const userNode = useChat(chat => findUserChatNode(chat.nodes.values(), messageId))
   const turn = turnOf(userNode)
   const eligible = controller !== undefined
     && userNode !== undefined
+    && !isAcpWakeOrSteer(userNode.data.source)
     && turn !== undefined
     && subagent === null
-    && !archived
+    && !hidden
     && canArchive
+
+  if (!eligible) return null
 
   const busy = snapshot !== null && (snapshot.busySessionId !== null || snapshot.confirm !== null)
 
   return (
     <>
       <span hidden ref={marker} />
-      {eligible && turn <= 1 && workspaceId !== undefined && (
+      {turn <= 1 && workspaceId !== undefined && (
         <WorkspaceRewindSeat
           workspaceId={workspaceId}
           useWorkspaceAccess={useWorkspaceAccess}
@@ -199,7 +200,7 @@ export function MessageRewind(
           t={t}
         />
       )}
-      {eligible && (turn > 1 ? canFork : workspaceId === undefined && canCreateGlobal) && (
+      {(turn > 1 ? canFork : workspaceId === undefined && canCreateGlobal) && (
         <RewindPortalSeat
           anchorRef={marker}
           controller={controller}

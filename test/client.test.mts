@@ -11,6 +11,7 @@ import {
   clientRewindBoundary,
   extractMessagePayload,
   fallbackImageName,
+  findUserChatNode,
   hasNonTurnActivity,
   inheritedInboxIds,
   isUserChatNode,
@@ -68,6 +69,8 @@ function makeHarness({
     items: [{ workspaceId: 'ws-1', path: '/repo', sessionIds: ['s-1'] }],
     pinnedSessionIds: [],
     archivedSessionIds: [],
+    deletingSessionIds: [],
+    capabilities: { sessionDelete: false },
   },
   sessionsById = {
     's-1': { id: 's-1', cwd: '/repo', title: 'Original Chat', projectionValues: { agentPreset: 'coder' } },
@@ -231,7 +234,8 @@ function makeHarness({
     globalThis.fetch = prevFetch
   }
 
-  const { controller } = ctx.slots.require('conversation.chat.user.before').options.inject()
+  const rowEntry = ctx.slots.require('conversation.chat.user-actions')
+  const { controller } = rowEntry.options.inject()
   const overlayComponent = ctx.slots.require('shell.overlay').component
   return {
     ctx,
@@ -241,6 +245,7 @@ function makeHarness({
     draftInitCalls,
     focused,
     controller,
+    renderRow: props => rowEntry.component({ controller, t: key => labels.en[key], ...props }),
     renderOverlay: (t = key => labels.en[key]) => overlayComponent({ controller, t }),
     dispose() {
       ctx.disposeSync()
@@ -257,7 +262,7 @@ function userNode({ turn, seq, content, source = { kind: 'user' } }) {
   }
 }
 
-test('client plugin registers expected slots, selects only user rows, preserves 8-locale parity/branding, and uses rewind glyph', () => {
+test('client plugin registers user-actions list slot without claiming user.before, preserves 8-locale parity/branding, and uses rewind glyph', () => {
   assert.equal(loaded.id, '@miorin/dsh-session-rewind')
   assert.deepEqual(plugin.inject, [
     'slots',
@@ -272,22 +277,18 @@ test('client plugin registers expected slots, selects only user rows, preserves 
   const h = makeHarness()
   assert.deepEqual(h.ctx.locale.getNamespace(namespace), labels)
   const expectedSlots = [
-    'conversation.chat.user.before',
+    'conversation.chat.user-actions',
     'conversation.input.right',
     'shell.overlay',
   ]
   assert.equal(h.slots.size, expectedSlots.length)
   assert.deepEqual(expectedSlots.filter(name => h.slots.has(name)), expectedSlots)
+  assert.ok(!h.slots.has('conversation.chat.user.before'))
 
-  const rowEntry = h.slots.require('conversation.chat.user.before')
-  assert.equal(rowEntry.options.priority, 100)
-  assert.equal(rowEntry.options.select({ kind: 'user' }), true)
-  const source = { kind: 'user', acpProfile: 'alpha' }
-  assert.equal(rowEntry.options.select({ kind: 'user', source }), true)
-  assert.equal(rowEntry.options.select({ kind: 'user', source: { ...source, acpWake: { source: 'alarm', summary: 'Check' } } }), null)
-  assert.equal(rowEntry.options.select({ kind: 'user', source: { ...source, acpSteer: true } }), null)
-  assert.equal(rowEntry.options.select({ kind: 'steering' }), null)
-  assert.equal(rowEntry.options.select({ kind: 'context' }), null)
+  const rowEntry = h.slots.require('conversation.chat.user-actions')
+  assert.equal(rowEntry.options.id, namespace)
+  assert.equal(rowEntry.options.order, 10)
+  assert.equal(rowEntry.options.select, undefined)
 
   const inputEntry = h.slots.require('conversation.input.right')
   assert.equal(inputEntry.options.id, namespace)
@@ -339,6 +340,15 @@ test('content helpers extract multimedia payloads, compute boundaries, and valid
   assert.equal(isUserChatNode(n2), true)
   assert.equal(isUserChatNode({ kind: 'steering', data: { seq: 8, content: [] } }), false)
   assert.equal(turnOf(n2), 2)
+
+  const withId = { ...n2, data: { ...n2.data, messageId: 'msg-2' } }
+  const steeringWithId = { ...withId, kind: 'steering', data: { ...withId.data, messageId: 'msg-steer' } }
+  const withoutId = { ...n1, data: { ...n1.data } }
+  const windowNodes = [withId, steeringWithId, withoutId]
+  assert.equal(findUserChatNode(windowNodes, 'msg-2'), withId)
+  assert.equal(findUserChatNode(windowNodes, 'msg-2'), withId)
+  assert.ok(!findUserChatNode(windowNodes, 'msg-steer'))
+  assert.ok(!findUserChatNode(windowNodes, 'missing'))
   assert.deepEqual(clientRewindBoundary({ timeline: { turns: new Map() } }, n1), { kind: 'create' })
   assert.deepEqual(clientRewindBoundary({ timeline: { turns: new Map([[1, { end: { seq: 6 } }]]) } }, n2), {
     kind: 'fork',
@@ -924,4 +934,97 @@ test('expires stale pendingFiles after pendingFilesTtlMs when composer never mou
   t.mock.timers.tick(60_000)
   assert.equal(ttlHarness.controller.peekPendingFiles('s-ttl'), undefined)
   ttlHarness.dispose()
+})
+
+test('MessageRewind gates eligibility and permissions on user-actions and guards archived or deleting sessions', async () => {
+  const h = makeHarness()
+  const makeProps = ({
+    node,
+    messageId = 'msg-1',
+    subagent = null,
+    archivedSessionIds = [],
+    deletingSessionIds = [],
+    items = [{ workspaceId: 'ws-1', path: '/repo', sessionIds: ['s-1'] }],
+    access = {},
+    workspaceAccess = true,
+  }) => {
+    const nodes = node === undefined ? [] : [node]
+    return {
+      sessionId: 's-1',
+      messageId,
+      useSession: selector => selector({ subagent }),
+      useChat: selector => selector({ nodes: { values: () => nodes } }),
+      useWorkspaces: selector => selector({
+        items,
+        pinnedSessionIds: [],
+        archivedSessionIds,
+        deletingSessionIds,
+        capabilities: { sessionDelete: false },
+      }),
+      useAccess: endpoint => access[endpoint] ?? true,
+      useWorkspaceAccess: () => workspaceAccess,
+    }
+  }
+  const seatOf = rendered => {
+    const children = Array.isArray(rendered?.props?.children) ? rendered.props.children : []
+    return children.find(child => child && typeof child === 'object' && child.type !== 'span')
+  }
+
+  const turn1 = { ...userNode({ turn: 1, seq: 2, content: [] }), data: { seq: 2, content: [], source: { kind: 'user' }, messageId: 'msg-1' } }
+  const turn2 = { ...userNode({ turn: 2, seq: 8, content: [] }), data: { seq: 8, content: [], source: { kind: 'user' }, messageId: 'msg-2' } }
+  const acpWake = { ...turn1, data: { ...turn1.data, source: { kind: 'user', acpWake: { source: 'alarm', summary: 'Check' } } } }
+  const acpSteer = { ...turn1, data: { ...turn1.data, source: { kind: 'user', acpSteer: true } } }
+
+  // Eligible Turn 1 with workspace access checks workspace session/create.
+  const wsAllowed = seatOf(h.renderRow(makeProps({ node: turn1, workspaceAccess: true })))
+  assert.ok(wsAllowed)
+  assert.ok(wsAllowed.type(wsAllowed.props))
+  const wsDenied = seatOf(h.renderRow(makeProps({ node: turn1, workspaceAccess: false })))
+  assert.ok(wsDenied)
+  assert.ok(!wsDenied.type(wsDenied.props))
+
+  // Eligible Turn 1 ungrouped requires global session/create.
+  assert.ok(seatOf(h.renderRow(makeProps({ node: turn1, items: [], access: { 'session/create': true } }))))
+  assert.ok(!seatOf(h.renderRow(makeProps({ node: turn1, items: [], access: { 'session/create': false } }))))
+
+  // Eligible Turn > 1 requires session/fork.
+  assert.ok(seatOf(h.renderRow(makeProps({ node: turn2, messageId: 'msg-2', access: { 'session/fork': true } }))))
+  assert.ok(!seatOf(h.renderRow(makeProps({ node: turn2, messageId: 'msg-2', access: { 'session/fork': false } }))))
+
+  // Rejected counterparts return null.
+  assert.ok(!h.renderRow(makeProps({ node: acpWake })))
+  assert.ok(!h.renderRow(makeProps({ node: acpSteer })))
+  assert.ok(!h.renderRow(makeProps({ node: turn1, subagent: { address: { mode: 'continuable' } } })))
+  assert.ok(!h.renderRow(makeProps({ node: turn1, archivedSessionIds: ['s-1'] })))
+  assert.ok(!h.renderRow(makeProps({ node: turn1, deletingSessionIds: ['s-1'] })))
+  assert.ok(!h.renderRow(makeProps({ node: turn1, access: { 'workspace/archiveSession': false } })))
+  h.dispose()
+
+  // Controller aborts before create/fork when session becomes archived or deleting while awaiting confirmation.
+  for (const state of [
+    { archivedSessionIds: ['s-1'], deletingSessionIds: [] },
+    { archivedSessionIds: [], deletingSessionIds: ['s-1'] },
+  ]) {
+    const workspacesState = {
+      items: [{ workspaceId: 'ws-1', path: '/repo', sessionIds: ['s-1'] }],
+      pinnedSessionIds: [],
+      archivedSessionIds: [],
+      deletingSessionIds: [],
+      capabilities: { sessionDelete: true },
+    }
+    const guardHarness = makeHarness({
+      workspacesState,
+      async fetchImpl() {
+        return Response.json({ boundary: { kind: 'fork', atSeq: 5 }, activity: [], acpOwned: true })
+      },
+    })
+    await guardHarness.controller.requestRewind('s-1', userNode({ turn: 2, seq: 8, content: [{ type: 'text', text: 'edit' }] }))
+    assert.equal(guardHarness.controller.getSnapshot().confirm?.mode, 'rewind')
+    workspacesState.archivedSessionIds = state.archivedSessionIds
+    workspacesState.deletingSessionIds = state.deletingSessionIds
+    await guardHarness.controller.confirmAndProceed()
+    assert.equal(guardHarness.calls.length, 0)
+    assert.equal(guardHarness.controller.getSnapshot().confirm?.error, 'Session unavailable')
+    guardHarness.dispose()
+  }
 })

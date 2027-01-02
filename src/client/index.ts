@@ -6,7 +6,6 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
-import { isAcpWakeOrSteer } from '../lib/acp.js'
 import { labels, namespace } from './labels.js'
 import { createRewindController } from './rewind.js'
 import {
@@ -38,10 +37,10 @@ export function apply(ctx: PluginContext): void {
 
     const row = ctx.slots.inject(rowSlot, () => ctx.slots.register({
       name: rowSlot,
+      id: namespace,
+      order: 10,
       locale: namespace,
-      priority: 100,
       inject: () => ({ controller }),
-      select: owner => owner.kind === 'user' && !isAcpWakeOrSteer(owner.source) ? true : null,
     }, MessageRewind))
 
     const input = ctx.slots.inject(inputSlot, () => ctx.slots.register({

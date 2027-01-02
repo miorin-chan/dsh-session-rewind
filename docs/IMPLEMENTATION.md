@@ -11,13 +11,13 @@
 - Host 侧（`src/host/index.ts`、`src/lib/rewind-host.ts`）注入 `connection`、`attachments` 与 `sessionQuery`。
   Client 通过 `ctx.connection.fetch` 调用受鉴权的只读路由 `/api/dsh-session-rewind/prepare` 与
   `/api/dsh-session-rewind/file`，用于计算分叉边界、查询 `workspace/session-activity` 和读取普通附件。
-- Client 侧的 `conversation.chat.user.before`（`priority: 100`）挂载按钮，`conversation.input.right` 提供附件注入入口，
-  `shell.overlay` 挂载原生轻提示和确认弹窗。
+- Client 侧的 `conversation.chat.user-actions`（`id: 'dsh-session-rewind'`）在原生操作行 `[data-clock="start"]` 的
+  复制按钮左侧挂载回退按钮，`conversation.input.right` 提供附件注入入口，`shell.overlay` 挂载原生轻提示和确认弹窗。
 
 ## 判断重发去向
 
 ACP 自主唤醒和回合内引导也可能写成 `user/message`。
-按钮选择器、回退控制器及两条只读路由均排除带 `source.acpWake` 或 `source.acpSteer: true` 的消息。
+消息操作入口、回退控制器及两条只读路由均排除带 `source.acpWake` 或 `source.acpSteer: true` 的消息。
 其余消息的 `source.acpProfile` 只记录历史来源。
 
 `src/lib/acp.ts` 按需读取两个可选服务，插件可独立启停。

@@ -353,6 +353,12 @@ export function createRewindController(
     }
 
     const workspaces = ctx.workspaces.list.getSnapshot()
+    if (
+      workspaces.archivedSessionIds.includes(sessionId)
+      || workspaces.deletingSessionIds?.includes(sessionId) === true
+    ) {
+      return { ok: false, stage: 'before-switch', message: 'Session unavailable' }
+    }
     const sessions = ctx.sessions.list.getSnapshot()
     const workspace = workspaces.items.find(item => item.sessionIds.includes(sessionId))
     const wasPinned = workspaces.pinnedSessionIds.includes(sessionId)

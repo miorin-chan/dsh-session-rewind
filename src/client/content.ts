@@ -82,6 +82,27 @@ export function isUserChatNode(node: ChatConversationViewNode | undefined): node
     && Array.isArray(node.data.content)
 }
 
+type ChatNodes = ReturnType<ChatSnapshot['nodes']['values']>
+const userNodesByWindow = new WeakMap<ChatNodes, Map<MessageId, ChatNode<'user'>>>()
+
+/** Look up a persisted ordinary user message node in a Chat window by durable `messageId`. */
+export function findUserChatNode(
+  nodes: ChatNodes,
+  messageId: MessageId,
+): ChatNode<'user'> | undefined {
+  let index = userNodesByWindow.get(nodes)
+  if (index === undefined) {
+    index = new Map()
+    for (const node of nodes) {
+      if (isUserChatNode(node) && typeof node.data.messageId === 'string' && node.data.messageId !== '') {
+        index.set(node.data.messageId, node)
+      }
+    }
+    userNodesByWindow.set(nodes, index)
+  }
+  return index.get(messageId)
+}
+
 /** Resolve the turn number owning a user message node. */
 export function turnOf(node: ChatNode<'user'> | undefined): number | undefined {
   const location = node?.location
